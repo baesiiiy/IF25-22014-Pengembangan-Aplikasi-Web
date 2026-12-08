@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>KRS</title>
+</head>
+<body>
+  <h1>Daftar Mata Kuliah</h1>
+  <ul id="daftar">Memuat...</ul>
+  <script>
+    fetch("http://127.0.0.1:8000/matkul")
+      .then(r => r.json())
+      .then(data => {
+        document.getElementById("daftar").innerHTML =
+          data.map(m => `<li>${m.kode} - ${m.nama} (${m.sks} SKS)</li>`).join("");
+      })
+      .catch(e => {
+        document.getElementById("daftar").textContent = "Gagal memuat data";
+        console.error(e);
+      });
+  </script>
+</body>
+</html>
