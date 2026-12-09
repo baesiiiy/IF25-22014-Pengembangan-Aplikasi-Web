@@ -1,58 +1,75 @@
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
+﻿from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from database import Base, engine, get_db
-from models import Matkul
+from .database import get_db
+from .models import Matkul
 
-Base.metadata.create_all(bind=engine)
+app = FastAPI(title="API Mata Kuliah - PostgreSQL & SQLAlchemy")
 
-
-class MatkulCreate(BaseModel):
-    kode: str = Field(pattern=r"^IF\d{2}-\d{5}$")
-    nama: str = Field(min_length=3, max_length=100)
-    sks: int = Field(ge=1, le=6)
+DB = Annotated[Session, Depends(get_db)]
 
 
-class MatkulOut(MatkulCreate):
+class MatkulIn(BaseModel):
+    kode: str = Field(..., min_length=3, max_length=12)
+    nama: str = Field(..., min_length=1)
+    sks: int = Field(..., ge=1, le=6)
+    deskripsi: str | None = None
+
+
+class MatkulOut(MatkulIn):
     model_config = ConfigDict(from_attributes=True)
     id: int
 
 
-app = FastAPI(title="API KRS dengan PostgreSQL")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
 @app.get("/matkul", response_model=list[MatkulOut])
-def daftar_matkul(
-    sks: int | None = Query(default=None, ge=1, le=6),
-    batas: int = Query(default=50, ge=1, le=100),
-    db: Session = Depends(get_db),
-):
-    stmt = select(Matkul)
+def daftar(db: DB, sks: int | None = None, batas: int = 12):
+    stmt = select(Matkul).order_by(Matkul.id)
     if sks is not None:
         stmt = stmt.where(Matkul.sks == sks)
-    stmt = stmt.limit(batas)
-    return db.scalars(stmt).all()
+    return db.scalars(stmt.limit(batas)).all()
+
+
+@app.get("/matkul/{kode}", response_model=MatkulOut)
+def detail(kode: str, db: DB):
+    item = db.scalar(select(Matkul).where(Matkul.kode == kode))
+    if item is None:
+        raise HTTPException(404, "Mata kuliah tidak ditemukan")
+    return item
 
 
 @app.post("/matkul", response_model=MatkulOut, status_code=201)
-def tambah_matkul(data: MatkulCreate, db: Session = Depends(get_db)):
-    sudah_ada = db.scalar(select(Matkul).where(Matkul.kode == data.kode))
-    if sudah_ada:
-        raise HTTPException(status_code=409, detail=f"Kode {data.kode} sudah ada")
-
-    baru = Matkul(kode=data.kode, nama=data.nama, sks=data.sks)
+def tambah(m: MatkulIn, db: DB):
+    if db.scalar(select(Matkul).where(Matkul.kode == m.kode)) is not None:
+        raise HTTPException(409, "Kode sudah ada")
+    baru = Matkul(**m.model_dump())
     db.add(baru)
     db.commit()
     db.refresh(baru)
     return baru
 
-# TODO: GET /matkul dan POST /matkul memakai basis data (409 bila kode sudah ada)
+
+@app.put("/matkul/{kode}", response_model=MatkulOut)
+def ubah(kode: str, m: MatkulIn, db: DB):
+    item = db.scalar(select(Matkul).where(Matkul.kode == kode))
+    if item is None:
+        raise HTTPException(404, "Mata kuliah tidak ditemukan")
+    if m.kode != kode and db.scalar(select(Matkul).where(Matkul.kode == m.kode)) is not None:
+        raise HTTPException(409, "Kode sudah ada")
+    for k, v in m.model_dump().items():
+        setattr(item, k, v)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.delete("/matkul/{kode}", status_code=204)
+def hapus(kode: str, db: DB):
+    item = db.scalar(select(Matkul).where(Matkul.kode == kode))
+    if item is None:
+        raise HTTPException(404, "Mata kuliah tidak ditemukan")
+    db.delete(item)
+    db.commit()
